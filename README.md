@@ -53,13 +53,6 @@ the players' names. Nothing else is sent or collected. Turn it off on the contro
 This program will not transfer any other information to other networked systems unless
 specifically requested by the user or the person installing or operating it.
 
-## Code signing policy
-
-See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
-
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).
-
 ## Building from source
 
 Needs Node.js 24 and Visual Studio (or Build Tools) with the C++ workload.

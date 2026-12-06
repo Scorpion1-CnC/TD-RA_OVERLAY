@@ -7,7 +7,6 @@
 !/LICENSE
 !/README.md
 !/README.txt
-!/CODE_SIGNING_POLICY.md
 !/package.json
 !/package-lock.json
 !/tdoverlay.cpp

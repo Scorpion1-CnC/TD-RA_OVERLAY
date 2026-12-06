@@ -1,7 +1,7 @@
 // build-native.mjs: builds the four helper programs with the Microsoft C++ compiler (MSVC).
 //   node tools/build-native.mjs      ->  tdoverlay.exe, tdclock.exe, tdstream.exe, tdnames.exe
 // Used by the GitHub Actions build and locally. Each program gets a version resource
-// (product name + version from package.json), which code signing requires.
+// (product name + version from package.json).
 // The WebView2 SDK (BSD licence) is fetched from nuget.org when it is missing, pinned by hash.
 import fs from "node:fs";
 import path from "node:path";
