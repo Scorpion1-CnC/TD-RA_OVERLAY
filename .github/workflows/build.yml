@@ -1,0 +1,89 @@
+# Builds the release zip from source. Pushing a tag "v1.2.3" also signs the helper programs
+# through SignPath (once the SignPath project exists: set the repository variable
+# SIGNPATH_ORGANIZATION_ID and the secret SIGNPATH_API_TOKEN) and publishes a GitHub release.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write        # create the release on tags
+      actions: read          # SignPath reads the uploaded artifact
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install build tools (esbuild, tsx)
+        run: npm ci
+
+      - name: Build the helper programs (MSVC)
+        run: node tools/build-native.mjs
+
+      - name: Upload unsigned helper programs
+        id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: helpers-unsigned
+          path: |
+            tdoverlay.exe
+            tdclock.exe
+            tdstream.exe
+            tdnames.exe
+          if-no-files-found: error
+
+      - name: Sign the helper programs (SignPath)
+        if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: td-ra-observer-overlay
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: helpers
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+
+      - name: Use the signed programs
+        if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: |
+          foreach ($f in "tdoverlay.exe", "tdclock.exe", "tdstream.exe", "tdnames.exe") {
+            $s = Get-ChildItem -Recurse -Path signed -Filter $f | Select-Object -First 1
+            if (-not $s) { throw "signed $f missing" }
+            if ((Get-AuthenticodeSignature $s.FullName).Status -ne "Valid") { throw "$f signature not valid" }
+            Copy-Item $s.FullName $f -Force
+          }
+
+      - name: Build the package
+        run: node tools/make-dist.mjs
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: TD-RA-Observer-Overlay
+          path: dist/TD-RA-Observer-Overlay.zip
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" dist/TD-RA-Observer-Overlay.zip `
+            --title "TD-RA Observer Overlay ${{ github.ref_name }}" `
+            --notes "Unzip, run Setup.cmd once, then Start Overlay.cmd. See README.txt inside."

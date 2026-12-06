@@ -1,0 +1,33 @@
+# Allow-list: only the files below are part of the public project. Everything else in this
+# folder (research tools, captures, scans, previews, demo data, EA art, builds) stays private.
+/*
+!/.gitignore
+!/.gitattributes
+!/.github/
+!/LICENSE
+!/README.md
+!/README.txt
+!/CODE_SIGNING_POLICY.md
+!/package.json
+!/package-lock.json
+!/tdoverlay.cpp
+!/tdclock.cpp
+!/tdstream.cpp
+!/tdnames.cpp
+!/tools/
+/tools/*
+!/tools/build-native.mjs
+!/tools/make-dist.mjs
+!/tools/overlay-server.mts
+!/tools/timeline.mts
+!/tools/paths.mjs
+!/tools/setup.mjs
+!/tools/cameos.mjs
+!/tools/meg.mjs
+!/tools/teamcolors.mjs
+!/tools/decoder/
+/tools/decoder/node_modules/
+!/web/
+/web/*
+!/web/overlay.html
+!/web/control.html

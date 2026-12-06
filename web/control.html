@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Overlay score control</title>
+<style>
+  :root {
+    --p0: #bca03d; --p1: #007dfa;
+    --glass: linear-gradient(180deg, rgba(30,34,40,.96), rgba(14,16,19,.96));
+    --edge: rgba(255,255,255,.09); --text: #eceae4; --dim: #8d8a82; --brass: #c9a45c; --bad: #ff4a3d; --ok: #3ccf7a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: #0e1013; color: var(--text); font-family: Bahnschrift, "Segoe UI", sans-serif; }
+  body { padding: 16px; display: flex; flex-direction: column; gap: 14px; max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 14px; letter-spacing: 3px; color: var(--brass); margin: 0; font-weight: 600; text-transform: uppercase; display: flex; justify-content: space-between; align-items: baseline; }
+  h1 small { color: var(--dim); letter-spacing: 1px; font-weight: 400; text-transform: none; font-size: 13px; }
+  .players { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: stretch; }
+  .card { background: var(--glass); border: 1px solid var(--edge); border-top: 4px solid var(--pc); padding: 14px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .card .name { font: inherit; font-size: 18px; font-weight: 600; color: var(--pc); width: 100%; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    background: transparent; border: 0; border-bottom: 1px dashed transparent; padding: 2px 4px; outline: none; }
+  .card .name:not(:disabled):hover, .card .name:focus { border-bottom-color: var(--dim); background: rgba(255,255,255,.04); }
+  .card .name:focus { color: var(--text); }
+  .card .score { font-size: 64px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .card .keys { font-size: 11px; color: var(--dim); letter-spacing: 1px; }
+  .row { display: flex; gap: 8px; }
+  button { font: inherit; color: var(--text); background: #22262c; border: 1px solid var(--edge); padding: 8px 14px; cursor: pointer; border-radius: 3px; }
+  button:hover { background: #2c3139; }
+  button:active { transform: translateY(1px); }
+  .big { font-size: 26px; width: 64px; height: 52px; padding: 0; font-weight: 700; }
+  .plus { background: color-mix(in srgb, var(--pc) 35%, #22262c); }
+  .mid { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-width: 130px; }
+  .mid .label { font-size: 11px; letter-spacing: 2.4px; color: var(--dim); }
+  .mid .ft { font-size: 34px; font-weight: 700; color: var(--brass); font-variant-numeric: tabular-nums; }
+  .panel { background: var(--glass); border: 1px solid var(--edge); padding: 12px 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .toggle { display: flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; }
+  .switch { width: 44px; height: 24px; border-radius: 12px; background: #3a3f47; position: relative; transition: background .15s; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: left .15s; }
+  .toggle.on .switch { background: var(--ok); }
+  .toggle.on .switch::after { left: 23px; }
+  .hint { color: var(--dim); font-size: 12px; flex-basis: 100%; }
+  .spacer { flex: 1; }
+  .danger { border-color: rgba(255,74,61,.5); color: #ffb3ad; }
+  #isec { font-size: 18px; min-width: 28px; text-align: center; font-variant-numeric: tabular-nums; }
+  .others { background: var(--glass); border: 1px solid var(--edge); padding: 10px 14px; }
+  .others h2 { font-size: 11px; letter-spacing: 2.4px; color: var(--dim); margin: 0 0 6px; font-weight: 400; }
+  .others .o { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--edge); }
+  .others .o:first-of-type { border-top: 0; }
+  .others .o span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .others .o b { font-variant-numeric: tabular-nums; width: 28px; text-align: right; }
+  .others button { padding: 2px 9px; }
+  .status { font-size: 12px; color: var(--dim); }
+  .status.err { color: var(--bad); }
+  @media (max-width: 520px) { .players { grid-template-columns: 1fr 1fr; } .mid { grid-column: 1 / -1; order: -1; flex-direction: row; } }
+</style>
+</head>
+<body>
+  <h1>Series score <small id="match">—</small></h1>
+
+  <div class="players">
+    <div class="card" id="c0" style="--pc: var(--p0)">
+      <input class="name" id="n0" value="Player 1" spellcheck="false" autocomplete="off" maxlength="40" title="Click to type this player's name (Enter to save, empty = automatic)">
+      <div class="score" id="s0">0</div>
+      <div class="row"><button class="big" data-p="0" data-d="-1" title="−1">−</button><button class="big plus" data-p="0" data-d="1" title="+1">+</button></div>
+      <div class="keys">KEYS  Q −  /  W +</div>
+    </div>
+    <div class="mid">
+      <div class="label">FIRST TO</div>
+      <div class="ft" id="ft">3</div>
+      <div class="row"><button id="ftDown">−</button><button id="ftUp">+</button></div>
+    </div>
+    <div class="card" id="c1" style="--pc: var(--p1)">
+      <input class="name" id="n1" value="Player 2" spellcheck="false" autocomplete="off" maxlength="40" title="Click to type this player's name (Enter to save, empty = automatic)">
+      <div class="score" id="s1">0</div>
+      <div class="row"><button class="big" data-p="1" data-d="-1" title="−1">−</button><button class="big plus" data-p="1" data-d="1" title="+1">+</button></div>
+      <div class="keys">KEYS  O −  /  P +</div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <label class="toggle" id="auto"><span class="switch"></span><span>Auto score: +1 to the winner when a replay ends</span></label>
+    <span class="spacer"></span>
+    <button id="swap" title="Show the players the other way round">Swap sides</button>
+    <button id="reset" class="danger">Reset series</button>
+    <div class="hint">Scores belong to player names, so they follow a player who switches sides. Click a name to type it in (for replays the overlay has no name for). Changes show on the overlay within a second.</div>
+  </div>
+
+  <div class="panel">
+    <label class="toggle" id="intro"><span class="switch"></span><span>Intro screen (X vs Y) when a match starts</span></label>
+    <span class="spacer"></span>
+    <span>for</span><button id="isDown">−</button><b id="isec">18</b><span>s</span><button id="isUp">+</button>
+    <button id="ishow">Show intro now</button>
+    <button id="iskip">Skip intro</button>
+  </div>
+
+  <div class="panel">
+    <label class="toggle" id="lookup"><span class="switch"></span><span>Look up player names online</span></label>
+    <div class="hint">Sends the match number of a replay you open to the IONSCAN ladder site to get the players' names. Nothing else is sent. Off: names from the game or typed in here.</div>
+  </div>
+
+  <div class="others" id="othersBox" hidden>
+    <h2>OTHER PLAYERS IN THIS SERIES</h2>
+    <div id="others"></div>
+  </div>
+
+  <div class="status" id="status">Connecting…</div>
+
+<script>
+"use strict";
+let data = null;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+async function call(body) {
+  try {
+    const r = await fetch("/api/series", body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : { cache: "no-store" });
+    data = await r.json();
+    $("status").textContent = data.liveNeedsHelpers ? "Live game on screen: live stats need the helper programs, which Windows blocks on this PC (replays work)."
+      : data.noHelpers ? "Connected to the overlay (replay-only mode: Windows blocks the helper programs on this PC)" : "Connected to the overlay";
+    $("status").className = data.liveNeedsHelpers ? "status err" : "status";
+    draw();
+  } catch {
+    $("status").textContent = "The overlay server is not running — start it with Start Overlay.cmd"; $("status").className = "status err";
+  }
+}
+
+function draw() {
+  const players = data.players.length ? data.players : [{ name: "Player 1" }, { name: "Player 2" }];
+  players.slice(0, 2).forEach((p, i) => {
+    const n = $("n" + i);
+    if (document.activeElement !== n) n.value = p.name;
+    n.disabled = !p.steam; n.dataset.steam = p.steam ?? ""; n.dataset.from = p.name;
+    $("s" + i).textContent = data.score[p.name] ?? 0;
+    if (p.color) document.documentElement.style.setProperty("--p" + i, p.color);
+  });
+  $("ft").textContent = data.firstTo;
+  $("auto").classList.toggle("on", data.auto);
+  $("intro").classList.toggle("on", data.intro);
+  $("lookup").classList.toggle("on", data.nameLookup !== false);
+  $("isec").textContent = data.introSeconds;
+  $("match").textContent = data.map ? (data.live ? "Live: " : "Replay: ") + data.map : "No match on screen";
+  const shown = new Set(players.map((p) => p.name));
+  const rest = Object.entries(data.score).filter(([n]) => !shown.has(n));
+  $("othersBox").hidden = !rest.length;
+  $("others").innerHTML = rest.map(([n, v]) => `<div class="o"><span>${esc(n)}</span><b>${v}</b>
+    <button data-n="${esc(n)}" data-d="-1">−</button><button data-n="${esc(n)}" data-d="1">+</button></div>`).join("");
+}
+
+const playerName = (i) => (data?.players?.[i]?.name) ?? null;
+function add(i, d) { const n = playerName(i); if (n) call({ op: "add", name: n, delta: d }); }
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.p) add(+b.dataset.p, +b.dataset.d);
+  else if (b.dataset.n) call({ op: "add", name: b.dataset.n, delta: +b.dataset.d });
+});
+for (const i of [0, 1]) {
+  const n = $("n" + i);
+  n.addEventListener("keydown", (e) => { if (e.key === "Enter") n.blur(); if (e.key === "Escape") { n.value = n.dataset.from ?? ""; n.blur(); } });
+  n.addEventListener("change", () => { if (n.dataset.steam && n.value.trim() !== n.dataset.from) call({ op: "rename", steam: n.dataset.steam, value: n.value, from: n.dataset.from }); });
+}
+$("ftUp").onclick = () => call({ op: "firstTo", value: (data?.firstTo ?? 3) + 1 });
+$("ftDown").onclick = () => call({ op: "firstTo", value: (data?.firstTo ?? 3) - 1 });
+$("auto").onclick = () => call({ op: "auto", value: !data?.auto });
+$("swap").onclick = () => call({ op: "swap" });
+$("intro").onclick = () => call({ op: "intro", value: !data?.intro });
+$("lookup").onclick = () => call({ op: "nameLookup", value: data?.nameLookup === false });
+$("isUp").onclick = () => call({ op: "introSeconds", value: (data?.introSeconds ?? 18) + 5 });
+$("isDown").onclick = () => call({ op: "introSeconds", value: (data?.introSeconds ?? 18) - 5 });
+$("ishow").onclick = () => call({ op: "introShow" });
+$("iskip").onclick = () => call({ op: "introSkip" });
+$("reset").onclick = () => { if (confirm("Reset the whole series to 0–0?")) call({ op: "reset" }); };
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("input, textarea") || e.ctrlKey || e.altKey || e.metaKey) return;
+  const k = e.key.toLowerCase();
+  if (k === "q") add(0, -1); if (k === "w") add(0, 1); if (k === "o") add(1, -1); if (k === "p") add(1, 1);
+});
+
+call();
+setInterval(() => call(), 1000);
+</script>
+</body>
+</html>
