@@ -67,6 +67,15 @@ function runHelper(file: string, args: string[], timeout: number, done: (out: st
   }
 }
 
+// One console line whenever something the overlay follows changes (game screen, clock source),
+// so a pasted console shows what the overlay saw. null = nothing to say (not printed).
+const statusNow = new Map<string, string | null>();
+function status(key: string, text: string | null) {
+  if (statusNow.get(key) === text) return;
+  statusNow.set(key, text);
+  if (text) console.log(`${new Date().toLocaleTimeString()}  ${text}`);
+}
+
 const arg = (name: string, def?: string) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : def; };
 const port = +(arg("port", "4646")!);
 const clockMode = arg("clock", "file")!;
@@ -187,9 +196,29 @@ function pickByTotal(total: number) {
 // ---- clock -------------------------------------------------------------------
 // Returns the time the replay screen shows (0:00 = match start). The file also
 // holds the loading screen before that: offset = file length - the total the screen shows.
-function replayTime(): { t: number; offset: number; active: boolean; playing?: boolean; speed?: number; total?: number } {
+type Clock = { t: number; offset: number; active: boolean; playing?: boolean; speed?: number; total?: number };
+function replayTime(): Clock {
   if (clockMode === "fake") return { t: (Date.now() - started) / 1000, offset: 0, active: true };
   if (clockMode === "log") return logReplayTime();
+  // tdclock reads the time the replay screen shows. If it finds nothing while the game log says a
+  // replay is open (some PCs), the game's own ReplayLog keeps time instead, as in replay-only mode.
+  const c = tdclockTime();
+  let source = c.active ? "tdclock" : "none";
+  let out = c;
+  if (!c.active && gameMode() === "replay") { const l = logReplayTime(); if (l.active) { out = l; source = "game log"; } }
+  status("clock", source === "tdclock" ? "clock: from tdclock" : source === "game log" ? "clock: from the game's ReplayLog (tdclock sees no replay clock)" : null);
+  status("tdclock", !c.active && gameMode() === "replay" ? `tdclock: ${tdclockWhy()}` : null);
+  return out;
+}
+function tdclockWhy(): string {
+  let c: any;
+  try { c = JSON.parse(fs.readFileSync(CLOCK_FILE, "utf8")); } catch { return "no clock file yet (tdclock.exe not running, or no replay clock found in the game so far)"; }
+  if (Date.now() - c.at > 10000) return `not writing for ${Math.round((Date.now() - c.at) / 1000)} s (tdclock.exe stopped, or the game closed)`;
+  if ((c.tickAt ?? c.at) < logc.replayAt - 2000) return "has not seen this replay's clock tick yet";
+  if (logc.wantFile && current?.file !== logc.wantFile) return "waiting for the replay to finish decoding";
+  return "replay paused for over 2 minutes";
+}
+function tdclockTime(): Clock {
   try {
     const c = JSON.parse(fs.readFileSync(CLOCK_FILE, "utf8"));
     pickByTotal(c.total);
@@ -309,7 +338,13 @@ if (clockMode !== "fake") {
   try { scanMainLog(); } catch (e: any) { console.error("log read:", e?.message ?? e); }
   setInterval(() => { try { scanMainLog(); } catch (e: any) { console.error("log read:", e?.message ?? e); } }, 1000);
 }
-if (clockMode === "log") setInterval(() => { try { scanReplayLog(); } catch (e: any) { console.error("log read:", e?.message ?? e); } }, 200);
+if (clockMode !== "fake") setInterval(() => {
+  try {
+    const mode = gameMode();
+    status("game", mode === "replay" ? `game: replay open - ${path.basename(logc.wantFile || logc.replayFile)}` : mode === "live" ? "game: observing a live game" : mode === "menu" ? "game: menus (overlay hidden)" : null);
+    if (clockMode === "log" || mode === "replay") scanReplayLog();
+  } catch (e: any) { console.error("log read:", e?.message ?? e); }
+}, 200);
 // The replay screen's time from the newest playback frame, run on at the measured speed.
 function logReplayTime(): { t: number; offset: number; active: boolean; playing?: boolean; speed?: number; total?: number } {
   const offset = current ? current.tl.matchStartMs / 1000 : 0;
@@ -585,7 +620,7 @@ http.createServer((q, r) => {
 // no-helper mode: the replay the game log names (if any) wins over the newest file
 const file = arg("replay") ?? (logc.wantFile ? null : newestReplay());
 if (file) load(file).catch((e) => { loading = null; console.error("decode failed:", e); });
-else if (!noHelpers) console.log(`no replays in ${REPLAYS}`);
+else if (!logc.wantFile) console.log(`no replays in ${REPLAY_DIRS.filter((d) => fs.existsSync(d)).join(", ") || REPLAYS}`);
 
 
 
