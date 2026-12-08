@@ -73,9 +73,11 @@ scoreboard and cards slide in when it is gone.
 
 REPLAYS
 -------
-Replays are read from  Documents\CnCRemastered\Replays  and from your Downloads folder.
-Downloaded replays (e.g. from the ladder site) work if they sit in Downloads.
-The overlay picks the right replay by its length, so just open it in the game.
+Replays are read from  Documents\CnCRemastered\Replays  (also when OneDrive has moved your
+Documents folder) and from your Downloads folder. Downloaded replays (e.g. from the ladder
+site) work if they sit in Downloads.
+The overlay reads the game's own log to see which replay you opened, so just open it in the
+game. It hides by itself in the menus and as soon as you leave the replay.
 Player names come from the replay site when the match is known there, otherwise from
 the game itself.
 

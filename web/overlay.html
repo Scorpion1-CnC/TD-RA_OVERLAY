@@ -614,7 +614,8 @@ async function pollLive() {
     try {
       const r = await fetch("/state", { cache: "no-store" });
       if (r.ok) { const s = await r.json();
-        if (s.v) { if (pageVersion && s.v !== pageVersion) location.reload(); pageVersion = s.v; } document.getElementById("stage").classList.toggle("hidden", !s.active); if (s.active) render(s); }
+        if (s.v) { if (pageVersion && s.v !== pageVersion) location.reload(); pageVersion = s.v; } const show = !!s.active && (s.players?.length ?? 0) >= 2;   // never an empty "Player 1 vs Player 2" board
+        document.getElementById("stage").classList.toggle("hidden", !show); if (show) render(s); }
     } catch {}
     await new Promise((res) => setTimeout(res, 100));
   }

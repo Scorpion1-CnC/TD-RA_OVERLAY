@@ -20,15 +20,30 @@ import fs from "node:fs";
 import path from "node:path";
 import { buildTimeline } from "./timeline.mts";
 import { extractReplayInfo } from "./decoder/src/replay/real-format.ts";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { inflateSyncFlush } from "./decoder/src/replay/inflate.ts";
 import { primeFrames } from "./decoder/src/replay/object-stream.ts";
 import { REMASTERED } from "./paths.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const web = path.join(root, "web");
-const REPLAYS = path.join(process.env.USERPROFILE ?? "", "Documents", "CnCRemastered", "Replays");
-const REPLAY_DIRS = [REPLAYS, path.join(process.env.USERPROFILE ?? "", "Downloads")];
+// Remastered saves replays in the Windows "Documents" folder, which OneDrive (or the user) may
+// have moved away from %USERPROFILE%\Documents: ask the registry where it really is.
+function documentsDirs(): string[] {
+  const home = process.env.USERPROFILE ?? "";
+  const dirs = [path.join(home, "Documents")];
+  try {
+    const out = execFileSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders", "/v", "Personal"], { encoding: "utf8", windowsHide: true, timeout: 5000 });
+    const m = /Personal\s+REG_(?:EXPAND_)?SZ\s+(.+)/.exec(out);
+    if (m) dirs.unshift(m[1].trim().replace(/%([^%]+)%/g, (_, v) => process.env[v] ?? `%${v}%`));
+  } catch {}
+  if (process.env.OneDrive) dirs.push(path.join(process.env.OneDrive, "Documents"));
+  const seen = new Set<string>();
+  return dirs.filter((d) => { const k = path.resolve(d).toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+const REPLAY_FOLDERS = documentsDirs().map((d) => path.join(d, "CnCRemastered", "Replays"));
+const REPLAYS = REPLAY_FOLDERS.find((d) => fs.existsSync(d)) ?? REPLAY_FOLDERS[0];
+const REPLAY_DIRS = [...REPLAY_FOLDERS, path.join(process.env.USERPROFILE ?? "", "Downloads")];
 const replayFiles = () => REPLAY_DIRS.flatMap((d) => fs.existsSync(d) ? fs.readdirSync(d).filter((f) => f.endsWith(".Replay")).map((f) => path.join(d, f)) : []);
 const SETTINGS = path.join(root, "overlay-settings.json");
 const CLOCK_FILE = path.join(root, "scans", "clock.json");
@@ -159,7 +174,7 @@ function replayLength(file: string): number {
 }
 let lastPickTotal = -1;
 function pickByTotal(total: number) {
-  if (arg("replay") || total <= 0 || total === lastPickTotal) return;
+  if (arg("replay") || logc.wantFile || total <= 0 || total === lastPickTotal) return;   // the game log names the replay: no guessing
   lastPickTotal = total;
   let best: string | null = null, bestGap = Infinity;
   for (const file of replayFiles()) {
@@ -179,7 +194,12 @@ function replayTime(): { t: number; offset: number; active: boolean; playing?: b
     const c = JSON.parse(fs.readFileSync(CLOCK_FILE, "utf8"));
     pickByTotal(c.total);
     // Shown while the reader is alive and the replay plays, or has been paused under 2 minutes.
-    const stale = Date.now() - c.at > 10000 || (!c.playing && (c.pausedMs ?? 0) > 120000);
+    let stale = Date.now() - c.at > 10000 || (!c.playing && (c.pausedMs ?? 0) > 120000);
+    // With the game log: only on the replay screen, only for the replay it opened (not while it is
+    // still being decoded), and only with a clock that ticked since then (tdclock keeps the last
+    // replay's time after it closes).
+    const mode = gameMode();
+    if (mode && (mode !== "replay" || (logc.wantFile && current?.file !== logc.wantFile) || (c.tickAt ?? c.at) < logc.replayAt - 2000)) stale = true;
     // The text ticks once a second: between ticks, run on at the measured speed (at most one second ahead).
     // Measured from the moment the second changed (tickAt), not from the last heartbeat.
     const ahead = c.playing && !stale ? Math.min(0.999, ((Date.now() - (c.tickAt ?? c.at)) / 1000) * (c.rate ?? 1)) : 0;
@@ -198,8 +218,17 @@ function replayTime(): { t: number; offset: number; active: boolean; playing?: b
 // seconds while a replay plays), so the tail is read fresh each time.
 const LOG_DIR = process.env.TD_LOG_DIR || path.join(REMASTERED, "log");      // TD_LOG_DIR: tests
 const MAIN_LOG = path.join(LOG_DIR, "LogFile_0.txt"), REPLAY_LOG = path.join(LOG_DIR, "ReplayLog_0.txt");
-const logc = { mainOff: -1, carry: "", replayAt: 0, replayFile: "", wantFile: "", observerAt: 0,
+const logc = { mainOff: -1, carry: "", replayAt: 0, replayFile: "", wantFile: "", observerAt: 0, menuAt: 0, seen: false,
   samples: [] as { at: number; ms: number }[], movedAt: 0, rSize: -1, rMtime: 0, warned: false };
+// What the game is showing, by the newest of its log lines: a replay, a live game being observed,
+// or the menus. null = not known (no log, or none of these lines in it): then the clock and the
+// live capture decide by themselves, as before.
+function gameMode(): "replay" | "live" | "menu" | null {
+  if (!logc.seen) return null;
+  const newest = Math.max(logc.replayAt, logc.observerAt, logc.menuAt);
+  if (!newest) return null;
+  return newest === logc.menuAt ? "menu" : newest === logc.observerAt ? "live" : "replay";
+}
 const logTime = (s: string) => {
   const m = /(\d\d)-(\d\d)-(\d{4}) (\d\d):(\d\d):(\d\d),(\d{3})/.exec(s);
   return m ? Date.UTC(+m[3], +m[1] - 1, +m[2], +m[4], +m[5], +m[6], +m[7]) : 0;
@@ -237,8 +266,14 @@ function scanMainLog() {
     const at = lineTime(last.index) || Date.now();
     if (at > logc.replayAt) { logc.replayAt = at; logc.replayFile = last[1]; }
   }
-  const o = body.lastIndexOf("ObserverSegmentEventClass::Execute");
+  // observing a live game: these lines come every ~2 s ("IncomingClientObserverSegmentEventClass::Execute",
+  // "ReplayManagerClass::Cache_Observer_Frames"); never during a replay
+  const o = Math.max(body.lastIndexOf("ObserverSegmentEventClass::Execute"), body.lastIndexOf("Cache_Observer_Frames"));
   if (o >= 0) logc.observerAt = Math.max(logc.observerAt, lineTime(o) || Date.now());
+  // back in the menus (replay or game left, or the game closed)
+  const q = Math.max(body.lastIndexOf("MainLoop::Quit_Game_Now"), body.lastIndexOf("BattleLoadDialogClass::Load_Main_Menu"), body.lastIndexOf("Falling out of Main_Loop"));
+  if (q >= 0) logc.menuAt = Math.max(logc.menuAt, lineTime(q) || Date.now());
+  logc.seen = true;
   // a replay opened after the last live game: decode it
   if (logc.replayFile && logc.replayAt >= logc.observerAt) {
     const f = resolveReplay(logc.replayFile);
@@ -267,17 +302,19 @@ function scanReplayLog() {
     return;
   }
 }
-if (clockMode === "log") {
-  console.log(`no-helper mode: reading the replay clock from ${LOG_DIR}`);
-  scanMainLog();
+// The main log is followed in every mode: it says which replay is open, and whether the game is
+// on a replay, a live game or the menus. ReplayLog (the clock) only without the helper programs.
+if (clockMode !== "fake") {
+  if (clockMode === "log") console.log(`no-helper mode: reading the replay clock from ${LOG_DIR}`);
+  try { scanMainLog(); } catch (e: any) { console.error("log read:", e?.message ?? e); }
   setInterval(() => { try { scanMainLog(); } catch (e: any) { console.error("log read:", e?.message ?? e); } }, 1000);
-  setInterval(() => { try { scanReplayLog(); } catch (e: any) { console.error("log read:", e?.message ?? e); } }, 200);
 }
+if (clockMode === "log") setInterval(() => { try { scanReplayLog(); } catch (e: any) { console.error("log read:", e?.message ?? e); } }, 200);
 // The replay screen's time from the newest playback frame, run on at the measured speed.
 function logReplayTime(): { t: number; offset: number; active: boolean; playing?: boolean; speed?: number; total?: number } {
   const offset = current ? current.tl.matchStartMs / 1000 : 0;
   const last = logc.samples.at(-1);
-  const liveNow = logc.observerAt > logc.replayAt;                     // observing a live game: not a replay
+  const liveNow = gameMode() !== "replay";                              // live game or menus: not a replay
   // (also hidden while the newly opened replay is still being decoded)
   if (!current || !last || liveNow || last.at < logc.replayAt || (logc.wantFile && current.file !== logc.wantFile)) return { t: 0, offset, active: false };
   const now = Date.now();
@@ -309,7 +346,16 @@ const LIVE_FILE = path.join(root, "scans", "live2.bin");
 const LIVE_DELAY_MS = 4000;              // the screen runs a few seconds behind the newest chunk
 const live = { offset: 0, size: 0, frames: new Map<number, any>(), tl: null as any, t0: 0, newest: 0, building: false, builtAt: 0, idx: 2, recent: [] as number[], matchKey: "", sides: [] as [number, number][], votes: new Map<string, number>() };
 function liveFresh() { try { return Date.now() - fs.statSync(LIVE_FILE).mtimeMs < 8000; } catch { return false; } }
+function liveReset() { Object.assign(live, { offset: 0, size: 0, frames: new Map(), tl: null, newest: 0, recent: [] }); }
 async function liveTick() {
+  // Replays and the replay browser put the same chunks in the game's memory as a live stream:
+  // when the game log says it is not observing a live game, skip what was captured meanwhile.
+  const mode = gameMode();
+  if (mode === "replay" || mode === "menu") {
+    if (live.tl || live.frames.size) liveReset();
+    try { live.offset = live.size = fs.statSync(LIVE_FILE).size; } catch {}
+    return;
+  }
   if (!liveFresh() || replayPlaying()) return;
   const size = fs.statSync(LIVE_FILE).size;
   if (size < live.size) Object.assign(live, { offset: 0, frames: new Map(), tl: null, newest: 0 });   // new capture
@@ -403,8 +449,9 @@ function liveApmFor(house: number, apm: number | null | undefined) {
 }
 
 function liveState() {
+  const tl = live.tl;
+  if (!tl || (tl.players?.length ?? 0) < 2) return null;            // stray chunks (menus, replay browser), not a match
   fillLiveNames();
-  const tl = live.tl; if (!tl) return null;
   const shown = live.newest - LIVE_DELAY_MS;                        // stream ms on screen
   const rel = shown - live.t0;
   const f = tl.frames[Math.max(0, Math.min(tl.frames.length - 1, Math.floor(rel / tl.stepMs)))];
@@ -428,9 +475,12 @@ function liveState() {
 // ---- state -------------------------------------------------------------------
 function replayPlaying() { const c = replayTime(); return c.active && !!current; }
 function state() {
-  if (liveFresh() && live.tl && !replayPlaying()) return liveState();
+  const mode = gameMode();
+  if (mode === "menu") return { active: false };                    // replay or game left: hide at once
+  if (mode !== "replay" && liveFresh() && live.tl && !replayPlaying()) { const ls = liveState(); if (ls) return ls; }
   // no-helper mode can't follow live games (that needs tdstream): say so on the control page
-  if (noHelpers && logc.observerAt > logc.replayAt && Date.now() - logc.observerAt < 30000) return { active: false, live: true, liveNeedsHelpers: true };
+  if (noHelpers && mode === "live" && Date.now() - logc.observerAt < 30000) return { active: false, live: true, liveNeedsHelpers: true };
+  if (mode === "live") return { active: false };                    // observing, but no match decoded yet
   if (!current) return { active: false };
   const { tl, names } = current;
   const clock = replayTime();
@@ -533,7 +583,7 @@ http.createServer((q, r) => {
 }).listen(port, "127.0.0.1", () => console.log(`overlay: http://127.0.0.1:${port}/  (OBS browser source, 1920x1080)`));
 
 // no-helper mode: the replay the game log names (if any) wins over the newest file
-const file = arg("replay") ?? (noHelpers && logc.replayFile ? null : newestReplay());
+const file = arg("replay") ?? (logc.wantFile ? null : newestReplay());
 if (file) load(file).catch((e) => { loading = null; console.error("decode failed:", e); });
 else if (!noHelpers) console.log(`no replays in ${REPLAYS}`);
 

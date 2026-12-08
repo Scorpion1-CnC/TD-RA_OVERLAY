@@ -1,7 +1,7 @@
 {
   "name": "td-ra-observer-overlay",
   "productName": "TD-RA Observer Overlay",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Tournament stats overlay for Command & Conquer Remastered (Tiberian Dawn and Red Alert) replays and observer games: unit counts, production, credits, APM, series score, intro. Read-only, for OBS and on screen.",
   "license": "MIT",
   "private": true,
